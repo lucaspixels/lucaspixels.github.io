@@ -245,10 +245,54 @@ document.getElementById("btn-salve")?.addEventListener("click", async () => {
 // GLOBO 3D INTERATIVO COM MAPA REAL (MapLibre GL v5)
 // Mostra países, estados, cidades e ruas ao dar zoom
 // =========================================
-function getMapStyle(isDark) {
-  return isDark
-    ? "https://tiles.openfreemap.org/styles/dark"
-    : "https://tiles.openfreemap.org/styles/liberty";
+function getMapStyle() {
+  return "https://tiles.openfreemap.org/styles/dark";
+}
+
+function applyTechMapStyling() {
+  if (!globeInstance) return;
+  try {
+    const layers = globeInstance.getStyle()?.layers || [];
+    for (const layer of layers) {
+      if (layer.id === "background") {
+        globeInstance.setPaintProperty(layer.id, "background-color", "#081226");
+      } else if (layer.id.includes("water") && layer.type === "fill") {
+        globeInstance.setPaintProperty(layer.id, "fill-color", "#030917");
+      } else if (layer.id.includes("boundary") && layer.type === "line") {
+        globeInstance.setPaintProperty(layer.id, "line-color", "#38bdf8");
+        globeInstance.setPaintProperty(layer.id, "line-opacity", 0.55);
+      } else if (
+        (layer.id.includes("highway") || layer.id.includes("road")) &&
+        layer.type === "line"
+      ) {
+        globeInstance.setPaintProperty(layer.id, "line-color", "#0ea5e9");
+        globeInstance.setPaintProperty(layer.id, "line-opacity", 0.35);
+      } else if (layer.id.includes("building") && layer.type === "fill-extrusion") {
+        globeInstance.setPaintProperty(layer.id, "fill-extrusion-color", "#1e3a5f");
+        globeInstance.setPaintProperty(layer.id, "fill-extrusion-opacity", 0.75);
+      }
+    }
+
+    if (typeof globeInstance.setSky === "function") {
+      globeInstance.setSky({
+        "sky-color": "#020617",
+        "horizon-color": "#0c4a6e",
+        "atmosphere-blend": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          0,
+          0.9,
+          5,
+          0.7,
+          7,
+          0,
+        ],
+      });
+    }
+  } catch {
+    // Mantém estilo padrão se alguma camada variar
+  }
 }
 
 let cachedArcPaths = [];
@@ -445,9 +489,7 @@ function ensureSalvesLayers(force) {
 }
 
 function applyGlobeTheme() {
-  if (!globeInstance) return;
-  const isDark = document.documentElement.getAttribute("data-theme") === "dark";
-  globeInstance.setStyle(getMapStyle(isDark));
+  // O mapa tecnológico mantém a estética cyber azul-escura em ambos os temas
 }
 
 function updateGlobeSalves() {
@@ -459,12 +501,9 @@ function updateGlobeSalves() {
     const container = document.getElementById("globe-3d");
     if (!container || typeof maplibregl === "undefined") return;
 
-    const isDark =
-      document.documentElement.getAttribute("data-theme") === "dark";
-
     globeInstance = new maplibregl.Map({
       container,
-      style: getMapStyle(isDark),
+      style: getMapStyle(),
       center: [OLINDA_COORDS.lng, OLINDA_COORDS.lat],
       zoom: 1.8,
       minZoom: 0.8,
@@ -479,6 +518,7 @@ function updateGlobeSalves() {
 
     globeInstance.on("style.load", () => {
       globeInstance.setProjection({ type: "globe" });
+      applyTechMapStyling();
       ensureSalvesLayers(true);
       const attrib = container.querySelector(".maplibregl-ctrl-attrib");
       attrib?.classList.remove("maplibregl-compact-show");
