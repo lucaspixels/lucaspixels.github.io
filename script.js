@@ -1,3 +1,11 @@
+// =========================================
+// CONFIGURAÇÃO DO SUPABASE (para salves globais)
+// Cole aqui a URL e a chave pública (anon) do seu projeto Supabase:
+// =========================================
+const SUPABASE_URL = "https://bjollfdfuivjmsmjopoi.supabase.co";
+const SUPABASE_ANON_KEY =
+  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJqb2xsZmRmdWl2am1zbWpvcG9pIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYzNDAwMTIsImV4cCI6MjExMTkxNjAxMn0.4hoWXVvnxk2SWoR5aJ40x5dAuveMupWS-pJyxpuEgoM";
+
 let globeInstance = null;
 
 // Relógio discreto de Olinda - PE
@@ -139,7 +147,65 @@ function renderSalves() {
   });
 }
 
+function formatSalveTime(isoOrStr) {
+  if (!isoOrStr) return "";
+  if (/^\d{2}:\d{2}$/.test(isoOrStr)) return isoOrStr;
+  const d = new Date(isoOrStr);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+}
+
+async function loadGlobalSalves() {
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) return;
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/salves?select=city,lat,lng,created_at&order=created_at.desc&limit=100`,
+      {
+        headers: {
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        },
+      }
+    );
+    if (!res.ok) return;
+    const rows = await res.json();
+    salvesLog = rows.map((r) => ({
+      city: r.city,
+      lat: r.lat,
+      lng: r.lng,
+      time: formatSalveTime(r.created_at),
+    }));
+    renderSalves();
+    if (typeof updateGlobeSalves === "function") updateGlobeSalves();
+  } catch {
+    // Mantém os dados locais se estiver offline
+  }
+}
+
+async function saveGlobalSalve(entry) {
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) return;
+  try {
+    await fetch(`${SUPABASE_URL}/rest/v1/salves`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        Prefer: "return=minimal",
+      },
+      body: JSON.stringify({
+        city: entry.city,
+        lat: entry.lat,
+        lng: entry.lng,
+      }),
+    });
+  } catch {
+    // Ignora falha de rede silenciosamente
+  }
+}
+
 renderSalves();
+loadGlobalSalves();
 
 document.getElementById("btn-salve")?.addEventListener("click", async () => {
   const loc = await getVisitorLocation();
@@ -148,15 +214,18 @@ document.getElementById("btn-salve")?.addEventListener("click", async () => {
     minute: "2-digit",
   });
 
-  salvesLog.unshift({
+  const entry = {
     city: loc.city,
     lat: loc.lat,
     lng: loc.lng,
     time,
-  });
+  };
+
+  salvesLog.unshift(entry);
   localStorage.setItem("lucas-salves-log", JSON.stringify(salvesLog));
   renderSalves();
   if (typeof updateGlobeSalves === "function") updateGlobeSalves();
+  saveGlobalSalve(entry);
 
   if (globeInstance) {
     globeInstance.flyTo({
