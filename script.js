@@ -1,0 +1,416 @@
+let globeInstance = null;
+
+// Relógio discreto de Olinda - PE
+function updateClock() {
+  const clockEl = document.getElementById("olinda-clock");
+  if (!clockEl) return;
+
+  const time = new Date().toLocaleTimeString("pt-BR", {
+    timeZone: "America/Recife",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
+  clockEl.textContent = `Olinda · ${time}`;
+}
+
+updateClock();
+setInterval(updateClock, 30000);
+
+// Alternar modo claro / escuro
+const toggleBtn = document.getElementById("theme-toggle");
+const themeIcon = document.getElementById("theme-icon");
+
+function setTheme(theme) {
+  document.documentElement.setAttribute("data-theme", theme);
+  localStorage.setItem("lucas-theme", theme);
+  if (themeIcon) themeIcon.textContent = theme === "dark" ? "☀️" : "🌙";
+  if (typeof applyGlobeTheme === "function") applyGlobeTheme();
+}
+
+const savedTheme = localStorage.getItem("lucas-theme") || "light";
+setTheme(savedTheme);
+
+toggleBtn?.addEventListener("click", () => {
+  const current = document.documentElement.getAttribute("data-theme");
+  setTheme(current === "dark" ? "light" : "dark");
+});
+
+// Toast de aviso
+let toastTimer;
+function showToast(msg) {
+  const toast = document.getElementById("toast");
+  if (!toast) return;
+  toast.textContent = msg;
+  toast.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove("show"), 2200);
+}
+
+// Botão "Mandar um salve" com detecção automática da cidade
+const salveCountEl = document.getElementById("salve-count");
+const salveListEl = document.getElementById("salve-list");
+
+function detectTimezoneFallback() {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    const cityPart = tz.split("/").pop()?.replace(/_/g, " ");
+    return cityPart || "Brasil";
+  } catch {
+    return "Brasil";
+  }
+}
+
+const OLINDA_COORDS = {
+  lat: 50.0164818,
+  lng: 13.1606015,
+  city: "Kostel sv. Jiří",
+};
+
+let detectedLocation = null;
+async function getVisitorLocation() {
+  if (detectedLocation) return detectedLocation;
+  try {
+    const res = await fetch("https://ipwho.is/");
+    const data = await res.json();
+    if (data?.success && data.city) {
+      const city = data.region_code
+        ? `${data.city}, ${data.region_code}`
+        : data.city;
+      detectedLocation = {
+        city,
+        lat: Number(data.latitude) || OLINDA_COORDS.lat,
+        lng: Number(data.longitude) || OLINDA_COORDS.lng,
+      };
+      return detectedLocation;
+    }
+  } catch {
+    // Se bloqueado ou offline, usa o fuso horário como fallback
+  }
+  detectedLocation = {
+    city: detectTimezoneFallback(),
+    lat: OLINDA_COORDS.lat,
+    lng: OLINDA_COORDS.lng,
+  };
+  return detectedLocation;
+}
+
+// Já pré-carrega a cidade em segundo plano ao abrir a página
+getVisitorLocation();
+
+// Limpa os dados de simulação caso ainda existam no navegador
+if (localStorage.getItem("lucas-300-demo") || localStorage.getItem("lucas-ny-demo")) {
+  localStorage.removeItem("lucas-salves-log");
+  localStorage.removeItem("lucas-300-demo");
+  localStorage.removeItem("lucas-ny-demo");
+}
+
+let salvesLog = [];
+try {
+  salvesLog = JSON.parse(localStorage.getItem("lucas-salves-log") || "[]");
+} catch {
+  salvesLog = [];
+}
+
+function renderSalves() {
+  if (salveCountEl) salveCountEl.textContent = salvesLog.length;
+  const mapSalveEl = document.getElementById("map-salve-count");
+  if (mapSalveEl) mapSalveEl.textContent = salvesLog.length;
+  if (!salveListEl) return;
+
+  salveListEl.innerHTML = "";
+  if (salvesLog.length === 0) {
+    const empty = document.createElement("li");
+    empty.className = "salve-empty";
+    empty.textContent = "Nenhum salve ainda. Seja o primeiro!";
+    salveListEl.appendChild(empty);
+    return;
+  }
+
+  salvesLog.slice(0, 20).forEach((item) => {
+    const li = document.createElement("li");
+    const place = document.createElement("span");
+    place.textContent = `📍 ${item.city}`;
+    const time = document.createElement("span");
+    time.className = "salve-time";
+    time.textContent = item.time;
+    li.append(place, time);
+    salveListEl.appendChild(li);
+  });
+}
+
+renderSalves();
+
+document.getElementById("btn-salve")?.addEventListener("click", async () => {
+  const loc = await getVisitorLocation();
+  const time = new Date().toLocaleTimeString("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
+  salvesLog.unshift({
+    city: loc.city,
+    lat: loc.lat,
+    lng: loc.lng,
+    time,
+  });
+  localStorage.setItem("lucas-salves-log", JSON.stringify(salvesLog));
+  renderSalves();
+  if (typeof updateGlobeSalves === "function") updateGlobeSalves();
+
+  if (globeInstance) {
+    globeInstance.flyTo({
+      center: [loc.lng, loc.lat],
+      zoom: 5.5,
+      speed: 1.2,
+    });
+  }
+
+  showToast(`Salve registrado de ${loc.city}! 👋`);
+});
+
+// =========================================
+// GLOBO 3D INTERATIVO COM MAPA REAL (MapLibre GL v5)
+// Mostra países, estados, cidades e ruas ao dar zoom
+// =========================================
+function getMapStyle(isDark) {
+  return isDark
+    ? "https://tiles.openfreemap.org/styles/dark"
+    : "https://tiles.openfreemap.org/styles/liberty";
+}
+
+let cachedArcPaths = [];
+
+function buildSalvesGeoJSON() {
+  const uniqueCities = [];
+  const seen = new Set();
+  for (const s of salvesLog) {
+    if (s.lat && s.lng && !seen.has(s.city)) {
+      seen.add(s.city);
+      uniqueCities.push(s);
+      if (uniqueCities.length >= 25) break;
+    }
+  }
+
+  const pointFeatures = [
+    {
+      type: "Feature",
+      properties: { kind: "olinda", city: OLINDA_COORDS.city },
+      geometry: {
+        type: "Point",
+        coordinates: [OLINDA_COORDS.lng, OLINDA_COORDS.lat],
+      },
+    },
+    ...uniqueCities.map((s) => ({
+      type: "Feature",
+      properties: { kind: "salve", city: s.city },
+      geometry: { type: "Point", coordinates: [s.lng, s.lat] },
+    })),
+  ];
+
+  // Gera arcos curvos suaves ligando cada cidade até a localização fixa
+  cachedArcPaths = [];
+  const arcFeatures = uniqueCities.map((s, idx) => {
+    const steps = 36;
+    const coords = [];
+    const dist = Math.hypot(OLINDA_COORDS.lng - s.lng, OLINDA_COORDS.lat - s.lat);
+    const curve = Math.min(18, dist * 0.14) * (idx % 2 === 0 ? 1 : -1);
+
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const lng = s.lng + (OLINDA_COORDS.lng - s.lng) * t;
+      const lat =
+        s.lat +
+        (OLINDA_COORDS.lat - s.lat) * t +
+        Math.sin(t * Math.PI) * curve * 0.35;
+      coords.push([lng, Math.max(-85, Math.min(85, lat))]);
+    }
+    cachedArcPaths.push({ coords, offset: (idx * 0.17) % 1 });
+    return {
+      type: "Feature",
+      geometry: { type: "LineString", coordinates: coords },
+    };
+  });
+
+  return {
+    points: { type: "FeatureCollection", features: pointFeatures },
+    arcs: { type: "FeatureCollection", features: arcFeatures },
+  };
+}
+
+let salveAnimStarted = false;
+function startSalvesAnimation() {
+  if (salveAnimStarted) return;
+  salveAnimStarted = true;
+
+  function tick(now) {
+    requestAnimationFrame(tick);
+    if (!globeInstance || !globeInstance.isStyleLoaded()) return;
+
+    const t = now * 0.00038;
+
+    // Pulso suave no marcador principal e nos salves
+    if (globeInstance.getLayer("salves-points-halo")) {
+      const pulse = (now * 0.0012) % 1;
+      globeInstance.setPaintProperty(
+        "salves-points-halo",
+        "circle-radius",
+        ["case", ["==", ["get", "kind"], "olinda"], 8 + pulse * 14, 5 + pulse * 7]
+      );
+      globeInstance.setPaintProperty(
+        "salves-points-halo",
+        "circle-opacity",
+        Math.max(0.05, 0.45 * (1 - pulse))
+      );
+    }
+
+    // Pontos luminosos viajando fluidamente pelos arcos até o destino
+    const travelerSrc = globeInstance.getSource("salves-travelers");
+    if (travelerSrc && cachedArcPaths.length > 0) {
+      const features = cachedArcPaths.map((arc) => {
+        const p = (t + arc.offset) % 1;
+        const idx = Math.min(
+          arc.coords.length - 1,
+          Math.floor(p * (arc.coords.length - 1))
+        );
+        return {
+          type: "Feature",
+          geometry: { type: "Point", coordinates: arc.coords[idx] },
+        };
+      });
+      travelerSrc.setData({ type: "FeatureCollection", features });
+    }
+  }
+
+  requestAnimationFrame(tick);
+}
+
+function ensureSalvesLayers(force) {
+  if (!globeInstance) return;
+  if (!force && !globeInstance.isStyleLoaded()) return;
+  const data = buildSalvesGeoJSON();
+
+  if (!globeInstance.getSource("salves-arcs")) {
+    globeInstance.addSource("salves-arcs", { type: "geojson", data: data.arcs });
+    globeInstance.addLayer({
+      id: "salves-arcs-layer",
+      type: "line",
+      source: "salves-arcs",
+      paint: {
+        "line-color": "#22c55e",
+        "line-width": 1.6,
+        "line-opacity": 0.42,
+      },
+    });
+  } else {
+    globeInstance.getSource("salves-arcs").setData(data.arcs);
+  }
+
+  if (!globeInstance.getSource("salves-travelers")) {
+    globeInstance.addSource("salves-travelers", {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+    });
+    globeInstance.addLayer({
+      id: "salves-travelers-layer",
+      type: "circle",
+      source: "salves-travelers",
+      paint: {
+        "circle-radius": 3.5,
+        "circle-color": "#4ade80",
+        "circle-blur": 0.35,
+      },
+    });
+  }
+
+  if (!globeInstance.getSource("salves-points")) {
+    globeInstance.addSource("salves-points", {
+      type: "geojson",
+      data: data.points,
+    });
+    globeInstance.addLayer({
+      id: "salves-points-halo",
+      type: "circle",
+      source: "salves-points",
+      paint: {
+        "circle-radius": [
+          "case",
+          ["==", ["get", "kind"], "olinda"],
+          12,
+          7,
+        ],
+        "circle-color": "#22c55e",
+        "circle-opacity": 0.3,
+      },
+    });
+    globeInstance.addLayer({
+      id: "salves-points-core",
+      type: "circle",
+      source: "salves-points",
+      paint: {
+        "circle-radius": [
+          "case",
+          ["==", ["get", "kind"], "olinda"],
+          6,
+          4,
+        ],
+        "circle-color": [
+          "case",
+          ["==", ["get", "kind"], "olinda"],
+          "#16a34a",
+          "#22c55e",
+        ],
+        "circle-stroke-width": 1.5,
+        "circle-stroke-color": "#ffffff",
+      },
+    });
+  } else {
+    globeInstance.getSource("salves-points").setData(data.points);
+  }
+
+  startSalvesAnimation();
+}
+
+function applyGlobeTheme() {
+  if (!globeInstance) return;
+  const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+  globeInstance.setStyle(getMapStyle(isDark));
+}
+
+function updateGlobeSalves() {
+  ensureSalvesLayers();
+}
+
+(function initMapLibreGlobe() {
+  try {
+    const container = document.getElementById("globe-3d");
+    if (!container || typeof maplibregl === "undefined") return;
+
+    const isDark =
+      document.documentElement.getAttribute("data-theme") === "dark";
+
+    globeInstance = new maplibregl.Map({
+      container,
+      style: getMapStyle(isDark),
+      center: [OLINDA_COORDS.lng, OLINDA_COORDS.lat],
+      zoom: 1.8,
+      minZoom: 0.8,
+      maxZoom: 18,
+      attributionControl: { compact: true },
+    });
+
+    globeInstance.addControl(
+      new maplibregl.NavigationControl({ showCompass: false }),
+      "bottom-right"
+    );
+
+    globeInstance.on("style.load", () => {
+      globeInstance.setProjection({ type: "globe" });
+      ensureSalvesLayers(true);
+      const attrib = container.querySelector(".maplibregl-ctrl-attrib");
+      attrib?.classList.remove("maplibregl-compact-show");
+    });
+  } catch (err) {
+    console.warn("Erro ao iniciar globo 3D:", err);
+  }
+})();
