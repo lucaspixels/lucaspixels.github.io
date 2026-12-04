@@ -401,9 +401,10 @@ function startSalvesAnimation() {
   requestAnimationFrame(tick);
 }
 
-function ensureSalvesLayers(force) {
-  if (!globeInstance) return;
-  if (!force && !globeInstance.isStyleLoaded()) return;
+let styleReady = false;
+
+function ensureSalvesLayers() {
+  if (!globeInstance || !styleReady) return;
   const data = buildSalvesGeoJSON();
 
   if (!globeInstance.getSource("salves-arcs")) {
@@ -432,9 +433,9 @@ function ensureSalvesLayers(force) {
       type: "circle",
       source: "salves-travelers",
       paint: {
-        "circle-radius": 5,
-        "circle-color": "#4ade80",
-        "circle-stroke-width": 1.5,
+        "circle-radius": 6,
+        "circle-color": "#38bdf8",
+        "circle-stroke-width": 2,
         "circle-stroke-color": "#ffffff",
       },
     });
@@ -517,9 +518,10 @@ function updateGlobeSalves() {
     );
 
     globeInstance.on("style.load", () => {
+      styleReady = true;
       globeInstance.setProjection({ type: "globe" });
       applyTechMapStyling();
-      ensureSalvesLayers(true);
+      ensureSalvesLayers();
       const attrib = container.querySelector(".maplibregl-ctrl-attrib");
       attrib?.classList.remove("maplibregl-compact-show");
     });
