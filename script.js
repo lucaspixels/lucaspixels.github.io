@@ -160,9 +160,12 @@ document.getElementById("btn-salve")?.addEventListener("click", async () => {
 
   if (globeInstance) {
     globeInstance.flyTo({
-      center: [loc.lng, loc.lat],
-      zoom: 5.5,
-      speed: 1.2,
+      center: [
+        (loc.lng + OLINDA_COORDS.lng) / 2,
+        (loc.lat + OLINDA_COORDS.lat) / 2,
+      ],
+      zoom: 1.8,
+      speed: 1.1,
     });
   }
 
@@ -245,7 +248,7 @@ function startSalvesAnimation() {
 
   function tick(now) {
     requestAnimationFrame(tick);
-    if (!globeInstance || !globeInstance.isStyleLoaded()) return;
+    if (!globeInstance) return;
 
     const t = now * 0.00038;
 
@@ -255,12 +258,12 @@ function startSalvesAnimation() {
       globeInstance.setPaintProperty(
         "salves-points-halo",
         "circle-radius",
-        ["case", ["==", ["get", "kind"], "olinda"], 8 + pulse * 14, 5 + pulse * 7]
+        ["case", ["==", ["get", "kind"], "olinda"], 8 + pulse * 16, 5 + pulse * 8]
       );
       globeInstance.setPaintProperty(
         "salves-points-halo",
         "circle-opacity",
-        Math.max(0.05, 0.45 * (1 - pulse))
+        Math.max(0.08, 0.5 * (1 - pulse))
       );
     }
 
@@ -298,8 +301,8 @@ function ensureSalvesLayers(force) {
       source: "salves-arcs",
       paint: {
         "line-color": "#22c55e",
-        "line-width": 1.6,
-        "line-opacity": 0.42,
+        "line-width": 2.4,
+        "line-opacity": 0.72,
       },
     });
   } else {
@@ -316,9 +319,10 @@ function ensureSalvesLayers(force) {
       type: "circle",
       source: "salves-travelers",
       paint: {
-        "circle-radius": 3.5,
+        "circle-radius": 5,
         "circle-color": "#4ade80",
-        "circle-blur": 0.35,
+        "circle-stroke-width": 1.5,
+        "circle-stroke-color": "#ffffff",
       },
     });
   }
