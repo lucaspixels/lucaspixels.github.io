@@ -76,8 +76,59 @@ const OLINDA_COORDS = {
 };
 
 let detectedLocation = null;
+
+async function reverseGeocodeGPS(lat, lng) {
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&accept-language=pt-BR`
+    );
+    const data = await res.json();
+    const addr = data?.address || {};
+    const city =
+      addr.city || addr.town || addr.village || addr.municipality || addr.suburb;
+    const state = addr.state_code || addr.state;
+    if (city && state) return `${city}, ${state}`;
+    if (city) return city;
+  } catch {
+    // Se falhar o nome da cidade, usa IP/fallback abaixo
+  }
+  return null;
+}
+
+function getGPSPosition() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject(new Error("Sem suporte a GPS"));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(resolve, reject, {
+      enableHighAccuracy: true,
+      timeout: 8000,
+      maximumAge: 60000,
+    });
+  });
+}
+
 async function getVisitorLocation() {
   if (detectedLocation) return detectedLocation;
+
+  // 1. Tenta localização exata via GPS do navegador
+  try {
+    const pos = await getGPSPosition();
+    const lat = pos.coords.latitude;
+    const lng = pos.coords.longitude;
+    const cityName = await reverseGeocodeGPS(lat, lng);
+    detectedLocation = {
+      city: cityName || `${lat.toFixed(2)}, ${lng.toFixed(2)}`,
+      lat,
+      lng,
+    };
+    return detectedLocation;
+  } catch {
+    // Se o usuário recusar o GPS ou demorar, cai automaticamente para o IP
+  }
+
+  // 2. Fallback automático por IP
   try {
     const res = await fetch("https://ipwho.is/");
     const data = await res.json();
@@ -95,6 +146,7 @@ async function getVisitorLocation() {
   } catch {
     // Se bloqueado ou offline, usa o fuso horário como fallback
   }
+
   detectedLocation = {
     city: detectTimezoneFallback(),
     lat: OLINDA_COORDS.lat,
@@ -102,9 +154,6 @@ async function getVisitorLocation() {
   };
   return detectedLocation;
 }
-
-// Já pré-carrega a cidade em segundo plano ao abrir a página
-getVisitorLocation();
 
 // Limpa os dados de simulação caso ainda existam no navegador
 if (localStorage.getItem("lucas-300-demo") || localStorage.getItem("lucas-ny-demo")) {
