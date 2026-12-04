@@ -86,7 +86,8 @@ async function reverseGeocodeGPS(lat, lng) {
     const addr = data?.address || {};
     const city =
       addr.city || addr.town || addr.village || addr.municipality || addr.suburb;
-    const state = addr.state_code || addr.state;
+    const iso = addr["ISO3166-2-lvl4"];
+    const state = iso ? iso.split("-").pop() : addr.state;
     if (city && state) return `${city}, ${state}`;
     if (city) return city;
   } catch {
@@ -102,17 +103,17 @@ function getGPSPosition() {
       return;
     }
     navigator.geolocation.getCurrentPosition(resolve, reject, {
-      enableHighAccuracy: true,
-      timeout: 8000,
+      enableHighAccuracy: false,
+      timeout: 10000,
       maximumAge: 60000,
     });
   });
 }
 
 async function getVisitorLocation() {
-  if (detectedLocation) return detectedLocation;
+  if (detectedLocation?.fromGPS) return detectedLocation;
 
-  // 1. Tenta localização exata via GPS do navegador
+  // 1. Tenta localização exata via GPS / Wi-Fi do navegador
   try {
     const pos = await getGPSPosition();
     const lat = pos.coords.latitude;
@@ -122,10 +123,11 @@ async function getVisitorLocation() {
       city: cityName || `${lat.toFixed(2)}, ${lng.toFixed(2)}`,
       lat,
       lng,
+      fromGPS: true,
     };
     return detectedLocation;
   } catch {
-    // Se o usuário recusar o GPS ou demorar, cai automaticamente para o IP
+    // Se o usuário recusar o GPS ou o Windows estiver com localização desligada, cai para o IP
   }
 
   // 2. Fallback automático por IP
@@ -136,23 +138,23 @@ async function getVisitorLocation() {
       const city = data.region_code
         ? `${data.city}, ${data.region_code}`
         : data.city;
-      detectedLocation = {
+      return {
         city,
         lat: Number(data.latitude) || OLINDA_COORDS.lat,
         lng: Number(data.longitude) || OLINDA_COORDS.lng,
+        fromGPS: false,
       };
-      return detectedLocation;
     }
   } catch {
     // Se bloqueado ou offline, usa o fuso horário como fallback
   }
 
-  detectedLocation = {
+  return {
     city: detectTimezoneFallback(),
     lat: OLINDA_COORDS.lat,
     lng: OLINDA_COORDS.lng,
+    fromGPS: false,
   };
-  return detectedLocation;
 }
 
 // Limpa os dados de simulação caso ainda existam no navegador
@@ -287,7 +289,11 @@ document.getElementById("btn-salve")?.addEventListener("click", async () => {
     });
   }
 
-  showToast(`Salve registrado de ${loc.city}! 👋`);
+  showToast(
+    loc.fromGPS
+      ? `Salve via GPS de ${loc.city}! 📍`
+      : `Salve de ${loc.city} (GPS indisponível, usado IP) 👋`
+  );
 });
 
 // =========================================
